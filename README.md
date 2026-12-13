@@ -112,6 +112,94 @@ The historical single-seed PyTorch MSE run reported 36.30% decile MAPE at the fi
 
 The executed notebooks and individual metrics CSVs are under `notebooks/kdd_cup_98/tmp/checkpoint-comparison/`. That directory also contains `runs.csv` with the full PyTorch results, `comparison.csv` with the paired TensorFlow results and differences, and `summary.csv` with group statistics.
 
+## GPU verification on the RTX A5000
+
+**Use CPU by default for the workloads tested on this machine.** It was faster for both Kaggle runs, and the A5000 saved about two seconds of KDD training in the seed 123 run. The instructions below reproduce the verified GPU setup.
+
+Use separate Python 3.12 environments for the GPU wheels. The commands below pin Keras 3.16.0 through the shared `constraints.txt` and use the existing NVIDIA driver with CUDA libraries supplied by the wheels. Run one GPU environment at a time. [PyTorch wheel index instructions](https://pytorch.org/get-started/previous-versions/) · [JAX CUDA pip installation](https://docs.jax.dev/en/latest/installation.html)
+
+```bash
+python3.12 -m venv .venv-torch-gpu
+.venv-torch-gpu/bin/python -m pip install 'torch==2.10.0+cu128' \
+  --index-url https://download.pytorch.org/whl/cu128
+.venv-torch-gpu/bin/python -m pip install -r requirements.txt
+.venv-torch-gpu/bin/python -m pip check
+
+python3.12 -m venv .venv-jax-gpu
+.venv-jax-gpu/bin/python -m pip install -r requirements-jax.txt 'jax[cuda12]==0.12.1'
+.venv-jax-gpu/bin/python -m pip check
+```
+
+Run the test suites from the repository root, with the backend selected before Keras imports. `JAX_PLATFORMS=cuda` makes the JAX run require CUDA. The commands clear `LD_LIBRARY_PATH` for the GPU processes so they use the wheel-provided CUDA libraries. [JAX CUDA library selection](https://docs.jax.dev/en/latest/installation.html)
+
+```bash
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 KERAS_BACKEND=torch \
+  .venv-torch-gpu/bin/python -m unittest discover -s lifetime_value -p '*_test.py' -v
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 KERAS_BACKEND=jax JAX_PLATFORMS=cuda \
+  XLA_PYTHON_CLIENT_PREALLOCATE=false \
+  .venv-jax-gpu/bin/python -m unittest discover -s lifetime_value -p '*_test.py' -v
+```
+
+Run the Kaggle regression notebook on each GPU backend with its existing seed 123, split, and batch size of 1,024. From the Kaggle notebook directory, use separate output directories for the executed notebook and metrics.
+
+```bash
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+
+run_dir=tmp/executed/torch-gpu
+mkdir -p "$run_dir"
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 KERAS_BACKEND=torch \
+  LTV_KAGGLE_OUTPUT_DIR="$run_dir/metrics/regression" \
+  /usr/bin/time -f '%e' -o "$run_dir/elapsed-seconds.txt" \
+  ../../.venv-torch-gpu/bin/python -m nbconvert --to notebook --execute regression.ipynb \
+  --output-dir="$run_dir" --ExecutePreprocessor.timeout=3600
+
+run_dir=tmp/executed/jax-gpu
+mkdir -p "$run_dir"
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 KERAS_BACKEND=jax JAX_PLATFORMS=cuda \
+  XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_LOG_COMPILES=1 JAX_ENABLE_COMPILATION_CACHE=false \
+  LTV_KAGGLE_OUTPUT_DIR="$run_dir/metrics/regression" \
+  /usr/bin/time -f '%e' -o "$run_dir/elapsed-seconds.txt" \
+  ../../.venv-jax-gpu/bin/python -m nbconvert --to notebook --execute regression.ipynb \
+  --output-dir="$run_dir" --ExecutePreprocessor.timeout=3600
+```
+
+From the KDD notebook directory, run the matching PyTorch MSE checkpoint trial with seed 123 and batch size 2,048. The notebook restores the best weights before evaluation and checks the restored validation loss.
+
+```bash
+run_dir=tmp/executed/torch-gpu/mse/seed-123
+mkdir -p "$run_dir"
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 KERAS_BACKEND=torch \
+  LTV_KDD_LOSS=mse LTV_KDD_SEED=123 LTV_KDD_OUTPUT_DIR="$run_dir" \
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  /usr/bin/time -f '%e' -o "$run_dir/elapsed-seconds.txt" \
+  ../../.venv-torch-gpu/bin/python -m nbconvert --to notebook --execute regression.ipynb \
+  --output-dir="$run_dir" --ExecutePreprocessor.timeout=3600
+```
+
+### Verified workloads and timing method
+
+Both GPU environments passed `pip check` and all six unit tests with Keras 3.16.0 and Python 3.12.3. A Keras dense model completed a training step and forward pass with its weights and outputs on `cuda:0`, the RTX A5000 running NVIDIA driver `580.178.04`. PyTorch reported CUDA 12.8, and JAX used the 0.12.1 CUDA plugin with the 12.9.79 CUDA runtime wheel.
+
+GPU coverage comprises Kaggle ZILN regression on PyTorch and JAX, and KDD MSE regression with restored weights on PyTorch for seed 123. Fresh timings from the original CPU environments reproduced the saved CPU metrics. Training time is the `model.fit` cell wall time, including validation, callbacks, and first-use compilation. Total notebook time is the `nbconvert` command's wall time, including kernel startup, data preparation, training, scoring, and saving the executed notebook. [Kaggle regression](./notebooks/kaggle_acquire_valued_shoppers_challenge/regression.ipynb) · [KDD regression](./notebooks/kdd_cup_98/regression.ipynb)
+
+| Workload | Epochs on each device | Training seconds, CPU / GPU | Total notebook seconds, CPU / GPU |
+| --- | ---: | ---: | ---: |
+| Kaggle ZILN, PyTorch | 97 | 136.97 / 197.41 | 145.16 / 206.21 |
+| Kaggle ZILN, JAX | 47 | 16.73 / 24.51 | 27.06 / 34.74 |
+| KDD MSE, PyTorch, seed 123 | 18 | 47.64 / 45.62 | 68.47 / 66.85 |
+
+PyTorch used Keras's eager execution. For JAX Kaggle, the first XLA training-step compilation took 0.28 s on CPU and 1.99 s on GPU. Logged compilation for all training and validation step variants within `fit` totaled 0.73 s on CPU and 6.04 s on GPU, accounting for 5.31 s of the 7.78 s GPU training gap. After subtracting the logged compilation times, CPU training was still faster at 15.99 s versus 18.46 s on GPU. [JAX compilation logging](https://docs.jax.dev/en/latest/config_options.html#log-compiles)
+
+| Workload | Validation loss, CPU / GPU | Normalized Gini, CPU / GPU | Decile MAPE, CPU / GPU | Mean prediction, CPU / GPU |
+| --- | ---: | ---: | ---: | ---: |
+| Kaggle ZILN, PyTorch | 4.1715 / 4.1721 | 0.45884 / 0.45802 | 5.28% / 5.89% | 41.3199 / 41.3502 |
+| Kaggle ZILN, JAX | 4.1733 / 4.1733 | 0.45575 / 0.45576 | 4.97% / 5.06% | 40.8551 / 40.8487 |
+| KDD MSE, PyTorch, seed 123 | 22.16761 / 22.13984 | 0.17696 / 0.18303 | 9.25% / 7.35% | 0.7564 / 0.7891 |
+
+The Kaggle rows use final logged validation loss. For KDD seed 123, both runs restored epoch 8 and exactly reproduced its validation loss. In that seed's comparison, restored prediction MSE was 22.16761 on CPU and 22.13984 on GPU.
+
+The executed notebooks and metric CSVs are in `tmp/executed/torch-gpu/` and `tmp/executed/jax-gpu/` under the Kaggle notebook directory, and in `tmp/executed/torch-gpu/mse/seed-123/` under the KDD notebook directory. The Kaggle `tmp/executed/gpu-comparison.csv` contains the CPU and GPU timings, metrics, and measured XLA compilation durations.
+
 ## Authors
 
 The original package was created by Xiaojing Wang, Tianqi Liu, and Jingang Miao.

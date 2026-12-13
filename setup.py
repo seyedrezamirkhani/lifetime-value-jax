@@ -19,7 +19,7 @@ from setuptools import setup
 
 setup(
     name='lifetime_value',
-    version='0.2.1',
+    version='0.2.2',
     description='Customer lifetime value models for Keras 3',
     author='Google LLC',
     author_email='no-reply@google.com',
