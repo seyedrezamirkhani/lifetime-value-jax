@@ -19,23 +19,24 @@ from setuptools import setup
 
 setup(
     name='lifetime_value',
-    version='0.2.2',
-    description='Customer lifetime value models for Keras 3',
+    version='0.3.0',
+    description='Customer lifetime value models for JAX',
     author='Google LLC',
     author_email='no-reply@google.com',
-    url='https://github.com/google/lifetime_value',
+    url='https://github.com/seyedrezamirkhani/lifetime-value-jax',
     license='Apache 2.0',
     packages=find_packages(),
-    python_requires='>=3.10,<3.15',
+    python_requires='>=3.12,<3.15',
     install_requires=[
-        'keras>=3.16,<4',
-        'numpy>=1.26',
+        'jax>=0.12.1,<0.13',
+        'flax>=0.12.12,<0.13',
+        'optax>=0.2.9,<0.3',
+        'numpy>=2',
         'pandas>=2.2.3',
         'scikit-learn>=1.5.2',
     ],
     extras_require={
-        'torch': ['torch>=2.10,<3'],
-        'jax': ['jax>=0.12.1,<0.13'],
+        'cuda': ['jax[cuda12]>=0.12.1,<0.13'],
         'notebooks': [
             'ipykernel',
             'jupyterlab',

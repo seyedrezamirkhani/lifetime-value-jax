@@ -64,7 +64,7 @@ pytype_library(
     ],
     srcs_version = "PY3",
     deps = [
-        # keras dep,
+        # jax dep,
     ],
 )
 
@@ -78,6 +78,6 @@ py_test(
     deps = [
         ":zero_inflated_lognormal",
         # numpy dep,
-        # keras dep,
+        # jax dep,
     ],
 )

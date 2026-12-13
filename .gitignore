@@ -1,8 +1,6 @@
 .ipynb_checkpoints
 __pycache__
 .venv/
-.venv-jax/
-.venv-torch-gpu/
 .venv-jax-gpu/
 *.egg-info/
 

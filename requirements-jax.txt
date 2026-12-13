@@ -1,6 +1,0 @@
-# Verified with Python 3.12 and the default JAX CPU runtime.
--c constraints.txt
--e .[jax,notebooks]
-
-jax==0.12.1
-jaxlib==0.12.1

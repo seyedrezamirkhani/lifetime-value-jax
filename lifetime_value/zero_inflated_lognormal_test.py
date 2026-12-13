@@ -15,8 +15,8 @@
 # Lint as: python3
 import unittest
 
-from keras import backend
-from keras import ops
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from lifetime_value.zero_inflated_lognormal import zero_inflated_lognormal_loss
@@ -45,24 +45,40 @@ REFERENCE_PRED = np.array([
 class ZeroInflatedLognormalTest(unittest.TestCase):
 
   def test_loss_matches_tensorflow(self):
-    loss = ops.convert_to_numpy(
-        zero_inflated_lognormal_loss(REFERENCE_LABELS, REFERENCE_LOGITS))
-    self.assertEqual(loss.dtype, np.float32)
+    loss = jax.jit(zero_inflated_lognormal_loss)(REFERENCE_LABELS, REFERENCE_LOGITS)
+    self.assertEqual(loss.dtype, jnp.float32)
     np.testing.assert_allclose(loss, REFERENCE_LOSS, rtol=1e-6, atol=0)
 
   def test_prediction_matches_tensorflow(self):
-    pred = ops.convert_to_numpy(zero_inflated_lognormal_pred(REFERENCE_LOGITS))
-    self.assertEqual(pred.dtype, np.float32)
+    pred = jax.jit(zero_inflated_lognormal_pred)(REFERENCE_LOGITS)
+    self.assertEqual(pred.dtype, jnp.float32)
     np.testing.assert_allclose(pred, REFERENCE_PRED, rtol=1e-6, atol=0)
 
   def test_scale_floor_applies_only_to_loss(self):
-    self.addCleanup(backend.set_epsilon, backend.epsilon())
-    backend.set_epsilon(0.25)
-    logits = [[0., 0., -25.]]
-    loss = ops.convert_to_numpy(zero_inflated_lognormal_loss([[1.]], logits))
-    pred = ops.convert_to_numpy(zero_inflated_lognormal_pred(logits))
-    np.testing.assert_allclose(loss, [0.9189385], rtol=1e-6)
-    np.testing.assert_array_equal(pred, [[0.5]])
+    logits = [[0., -5e-8, -25.]]
+    loss = zero_inflated_lognormal_loss([[1.]], logits)
+    pred = zero_inflated_lognormal_pred(logits)
+    np.testing.assert_allclose(loss, [-6.446962], rtol=1e-6)
+    self.assertLess(pred.item(), 0.5)
+
+  def test_reference_cases_have_finite_gradients(self):
+    logits = jnp.asarray(REFERENCE_LOGITS)
+    loss_grad = jax.jit(jax.grad(
+        lambda x: zero_inflated_lognormal_loss(REFERENCE_LABELS, x).mean()))(logits)
+    pred_grad = jax.jit(jax.grad(lambda x: zero_inflated_lognormal_pred(x).sum()))(logits)
+    self.assertEqual(loss_grad.device, logits.device)
+    self.assertEqual(pred_grad.device, logits.device)
+    self.assertTrue(np.isfinite(loss_grad).all())
+    self.assertTrue(np.isfinite(pred_grad).all())
+
+  def test_gradient_masks_zero_spend_regression(self):
+    labels = jnp.array([[[0.], [1.5]]])
+    logits = jnp.array([[[0., 1e20, -25.], [0., .5, .6]]])
+    loss = zero_inflated_lognormal_loss(labels, logits)
+    self.assertEqual(loss.shape, (1, 2))
+    grad = jax.grad(lambda x: zero_inflated_lognormal_loss(labels, x).mean())(logits)
+    self.assertTrue(np.isfinite(grad).all())
+    np.testing.assert_array_equal(grad[0, 0], [.25, 0., 0.])
 
   def test_loss_rejects_incompatible_shapes(self):
     with self.assertRaises(ValueError):

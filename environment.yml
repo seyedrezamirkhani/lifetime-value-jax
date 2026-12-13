@@ -1,4 +1,4 @@
-name: lifetime-value-keras
+name: lifetime-value-jax
 channels:
   - defaults
 dependencies:
