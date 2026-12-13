@@ -20,7 +20,7 @@ from setuptools import setup
 setup(
     name='lifetime_value',
     version='0.1',
-    description='Package for lifetime value',
+    description='Customer lifetime value models for Keras 3',
     author='Google LLC',
     author_email='no-reply@google.com',
     url='https://github.com/google/lifetime_value',
@@ -28,17 +28,13 @@ setup(
     packages=find_packages(),
     python_requires='>=3.10,<3.15',
     install_requires=[
+        'keras>=3.16,<4',
         'numpy>=1.26',
         'pandas>=2.2.3',
         'scikit-learn>=1.5.2',
-        'setuptools>=75.1.0',  # TensorFlow Probability imports distutils.
-        'tensorflow==2.22.0',
-        'tensorflow-probability==0.25.0',
-        'tf-keras==2.22.0',
-        'tqdm',
     ],
     extras_require={
-        'cuda': ['tensorflow[and-cuda]==2.22.0'],
+        'torch': ['torch>=2.10,<3'],
         'notebooks': [
             'ipykernel',
             'jupyterlab',
@@ -47,6 +43,7 @@ setup(
             'nbconvert',
             'scipy',
             'seaborn',
+            'tqdm',
         ],
     },
     classifiers=[

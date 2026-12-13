@@ -1,4 +1,4 @@
-name: clv-google
+name: lifetime-value-keras
 channels:
   - defaults
 dependencies:

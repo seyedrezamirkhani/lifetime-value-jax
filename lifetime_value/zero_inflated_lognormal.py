@@ -13,68 +13,55 @@
 # limitations under the License.
 # ============================================================================
 # Lint as: python3
-"""Zero-inflated lognormal loss for lifetime value prediction."""
-import tensorflow.compat.v1 as tf
-import tensorflow_probability as tfp
-tfd = tfp.distributions
+"""Zero-inflated lognormal loss and mean for lifetime value prediction."""
+import math
+
+from keras import backend
+from keras import ops
+
+__all__ = ['zero_inflated_lognormal_loss', 'zero_inflated_lognormal_pred']
 
 
-def zero_inflated_lognormal_pred(logits: tf.Tensor) -> tf.Tensor:
-  """Calculates predicted mean of zero inflated lognormal logits.
+def zero_inflated_lognormal_pred(logits):
+  """Returns expected spend as a float32 tensor of shape (..., 1).
 
-  Arguments:
-    logits: [batch_size, 3] tensor of logits.
-
-  Returns:
-    preds: [batch_size, 1] tensor of predicted mean.
+  The last axis of logits contains the positive-spend logit, lognormal
+  location, and unconstrained scale. The mean uses the softplus scale.
   """
-  logits = tf.convert_to_tensor(logits, dtype=tf.float32)
-  positive_probs = tf.keras.backend.sigmoid(logits[..., :1])
+  logits = ops.convert_to_tensor(logits, dtype='float32')
+  positive_probs = ops.sigmoid(logits[..., :1])
   loc = logits[..., 1:2]
-  scale = tf.keras.backend.softplus(logits[..., 2:])
-  preds = (
-      positive_probs *
-      tf.keras.backend.exp(loc + 0.5 * tf.keras.backend.square(scale)))
-  return preds
+  scale = ops.softplus(logits[..., 2:])
+  return positive_probs * ops.exp(loc + 0.5 * ops.square(scale))
 
 
-def zero_inflated_lognormal_loss(labels: tf.Tensor,
-                                 logits: tf.Tensor) -> tf.Tensor:
-  """Computes the zero inflated lognormal loss.
+def zero_inflated_lognormal_loss(labels, logits):
+  """Returns the per-example negative log likelihood for Keras model.compile.
 
-  Usage with tf.keras API:
-
-  ```python
-  model = tf.keras.Model(inputs, outputs)
-  model.compile('sgd', loss=zero_inflated_lognormal)
-  ```
-
-  Arguments:
-    labels: True targets, tensor of shape [batch_size, 1].
-    logits: Logits of output layer, tensor of shape [batch_size, 3].
-
-  Returns:
-    Zero inflated lognormal loss value.
+  Labels have shape (..., 1) and logits have shape (..., 3) with matching
+  leading dimensions. The lognormal term applies only to positive labels.
   """
-  labels = tf.convert_to_tensor(labels, dtype=tf.float32)
-  positive = tf.cast(labels > 0, tf.float32)
+  labels = ops.convert_to_tensor(labels, dtype='float32')
+  logits = ops.convert_to_tensor(logits, dtype='float32')
+  if (not labels.shape or len(labels.shape) != len(logits.shape)
+      or labels.shape[-1] != 1 or logits.shape[-1] != 3
+      or any(a is not None and b is not None and a != b
+             for a, b in zip(labels.shape[:-1], logits.shape[:-1]))):
+    raise ValueError(
+        'Expected labels of shape (..., 1) and logits of shape (..., 3) '
+        f'with matching leading dimensions. Got {labels.shape} and {logits.shape}.')
 
-  logits = tf.convert_to_tensor(logits, dtype=tf.float32)
-  logits.shape.assert_is_compatible_with(
-      tf.TensorShape(labels.shape[:-1].as_list() + [3]))
-
+  positive = labels > 0
   positive_logits = logits[..., :1]
-  classification_loss = tf.keras.losses.binary_crossentropy(
-      y_true=positive, y_pred=positive_logits, from_logits=True)
+  classification_loss = ops.softplus(
+      ops.where(positive, -positive_logits, positive_logits))
 
   loc = logits[..., 1:2]
-  scale = tf.math.maximum(
-      tf.keras.backend.softplus(logits[..., 2:]),
-      tf.math.sqrt(tf.keras.backend.epsilon()))
-  safe_labels = positive * labels + (
-      1 - positive) * tf.keras.backend.ones_like(labels)
-  regression_loss = -tf.keras.backend.mean(
-      positive * tfd.LogNormal(loc=loc, scale=scale).log_prob(safe_labels),
-      axis=-1)
-
-  return classification_loss + regression_loss
+  # Keep the reference scale floor in the likelihood for numerical stability.
+  scale = ops.maximum(ops.softplus(logits[..., 2:]), math.sqrt(backend.epsilon()))
+  log_labels = ops.log(ops.where(positive, labels, 1.0))
+  standardized = (log_labels - loc) / scale
+  regression_loss = (0.5 * ops.square(standardized) + ops.log(scale)
+                     + 0.5 * math.log(2.0 * math.pi) + log_labels)
+  loss = classification_loss + ops.where(positive, regression_loss, 0.0)
+  return ops.squeeze(loss, axis=-1)

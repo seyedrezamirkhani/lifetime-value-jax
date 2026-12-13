@@ -13,50 +13,61 @@
 # limitations under the License.
 # ============================================================================
 # Lint as: python3
-# Dependency imports
+import unittest
 
-from lifetime_value import zero_inflated_lognormal
+from keras import backend
+from keras import ops
 import numpy as np
-from scipy import stats
-import tensorflow.compat.v1 as tf
+
+from lifetime_value.zero_inflated_lognormal import zero_inflated_lognormal_loss
+from lifetime_value.zero_inflated_lognormal import zero_inflated_lognormal_pred
 
 
-# Absolute error tolerance in asserting array near.
-_ERR_TOL = 1e-6
+# Evaluated with TensorFlow 2.22.0 at reference commit 5464946, on CPU.
+# Raw scales -8.5 and -8.0 straddle the default likelihood scale floor.
+REFERENCE_LABELS = np.array([[0.], [1.5], [0.], [1.], [1.], [2.], [0.]],
+                            dtype='float32')
+REFERENCE_LOGITS = np.array([
+    [.1, .2, .3], [.4, .5, .6], [30., 80., -100.], [-2., .0005, -8.5],
+    [3., -.0005, -8.], [-5., .2, -25.], [-80., 0., -25.],
+], dtype='float32')
+REFERENCE_LOSS = np.array([
+    0.7443966865539551, 1.8783726692199707, 30., -3.76318097114563,
+    -5.921505451202393, 1215969.25, 1.8048513285848406e-35,
+], dtype='float32')
+REFERENCE_PRED = np.array([
+    [0.923637866973877], [1.6907553672790527], [5.540622484676759e34],
+    [0.11926254630088806], [0.95209801197052], [0.008174666203558445],
+    [1.8048513285848406e-35],
+], dtype='float32')
 
-# softplus function that calculates log(1+exp(x))
-_softplus = lambda x: np.log(1.0 + np.exp(x))
 
-# sigmoid function that calculates 1/(1+exp(-x))
-_sigmoid = lambda x: 1 / (1 + np.exp(-x))
+class ZeroInflatedLognormalTest(unittest.TestCase):
 
+  def test_loss_matches_tensorflow(self):
+    loss = ops.convert_to_numpy(
+        zero_inflated_lognormal_loss(REFERENCE_LABELS, REFERENCE_LOGITS))
+    self.assertEqual(loss.dtype, np.float32)
+    np.testing.assert_allclose(loss, REFERENCE_LOSS, rtol=1e-6, atol=0)
 
-class ZeroInflatedLognormalLossTest(tf.test.TestCase):
+  def test_prediction_matches_tensorflow(self):
+    pred = ops.convert_to_numpy(zero_inflated_lognormal_pred(REFERENCE_LOGITS))
+    self.assertEqual(pred.dtype, np.float32)
+    np.testing.assert_allclose(pred, REFERENCE_PRED, rtol=1e-6, atol=0)
 
-  def setUp(self):
-    super(ZeroInflatedLognormalLossTest, self).setUp()
-    self.logits = np.array([[.1, .2, .3], [.4, .5, .6]])
-    self.labels = np.array([[0.], [1.5]])
+  def test_scale_floor_applies_only_to_loss(self):
+    self.addCleanup(backend.set_epsilon, backend.epsilon())
+    backend.set_epsilon(0.25)
+    logits = [[0., 0., -25.]]
+    loss = ops.convert_to_numpy(zero_inflated_lognormal_loss([[1.]], logits))
+    pred = ops.convert_to_numpy(zero_inflated_lognormal_pred(logits))
+    np.testing.assert_allclose(loss, [0.9189385], rtol=1e-6)
+    np.testing.assert_array_equal(pred, [[0.5]])
 
-  def zero_inflated_lognormal(self, labels, logits):
-    positive_logits = logits[..., :1]
-    loss_zero = _softplus(positive_logits)
-    loc = logits[..., 1:2]
-    scale = np.maximum(
-        _softplus(logits[..., 2:]),
-        np.sqrt(tf.keras.backend.epsilon()))
-    log_prob_non_zero = stats.lognorm.logpdf(
-        x=labels, s=scale, loc=0, scale=np.exp(loc))
-    loss_non_zero = _softplus(-positive_logits) - log_prob_non_zero
-    return np.mean(np.where(labels == 0., loss_zero, loss_non_zero), axis=-1)
-
-  def test_loss_value(self):
-    expected_loss = self.zero_inflated_lognormal(self.labels, self.logits)
-    loss = zero_inflated_lognormal.zero_inflated_lognormal_loss(
-        self.labels, self.logits)
-    self.assertArrayNear(self.evaluate(loss), expected_loss, _ERR_TOL)
+  def test_loss_rejects_incompatible_shapes(self):
+    with self.assertRaises(ValueError):
+      zero_inflated_lognormal_loss(REFERENCE_LABELS[:1], REFERENCE_LOGITS)
 
 
 if __name__ == '__main__':
-  tf.enable_eager_execution()
-  tf.test.main()
+  unittest.main()

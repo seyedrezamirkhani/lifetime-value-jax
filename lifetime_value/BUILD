@@ -64,8 +64,7 @@ pytype_library(
     ],
     srcs_version = "PY3",
     deps = [
-        # tensorflow dep,
-        # tensorflow_probability dep,
+        # keras dep,
     ],
 )
 
@@ -79,7 +78,6 @@ py_test(
     deps = [
         ":zero_inflated_lognormal",
         # numpy dep,
-        # scipy dep,
-        # tensorflow dep,
+        # keras dep,
     ],
 )
