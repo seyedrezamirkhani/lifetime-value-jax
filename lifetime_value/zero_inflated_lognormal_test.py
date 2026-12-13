@@ -55,11 +55,14 @@ class ZeroInflatedLognormalTest(unittest.TestCase):
     np.testing.assert_allclose(pred, REFERENCE_PRED, rtol=1e-6, atol=0)
 
   def test_scale_floor_applies_only_to_loss(self):
-    logits = [[0., -5e-8, -25.]]
-    loss = zero_inflated_lognormal_loss([[1.]], logits)
-    pred = zero_inflated_lognormal_pred(logits)
+    labels = jnp.array([[1.]])
+    logits = jnp.array([[0., 0., -25.]])
+    loss = zero_inflated_lognormal_loss(labels, logits)
     np.testing.assert_allclose(loss, [-6.446962], rtol=1e-6)
-    self.assertLess(pred.item(), 0.5)
+    loss_grad = jax.grad(lambda x: zero_inflated_lognormal_loss(labels, x).sum())(logits)
+    pred_grad = jax.grad(lambda x: zero_inflated_lognormal_pred(x).sum())(logits)
+    self.assertEqual(loss_grad[0, 2].item(), 0.0)
+    self.assertGreater(pred_grad[0, 2].item(), 0.0)
 
   def test_reference_cases_have_finite_gradients(self):
     logits = jnp.asarray(REFERENCE_LOGITS)
