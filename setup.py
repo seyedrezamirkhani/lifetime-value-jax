@@ -19,7 +19,7 @@ from setuptools import setup
 
 setup(
     name='lifetime_value',
-    version='0.1',
+    version='0.2.0',
     description='Customer lifetime value models for Keras 3',
     author='Google LLC',
     author_email='no-reply@google.com',
@@ -35,6 +35,7 @@ setup(
     ],
     extras_require={
         'torch': ['torch>=2.10,<3'],
+        'jax': ['jax>=0.12.1,<0.13'],
         'notebooks': [
             'ipykernel',
             'jupyterlab',
