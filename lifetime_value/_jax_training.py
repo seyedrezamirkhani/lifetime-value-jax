@@ -16,6 +16,7 @@
 from functools import partial
 import math
 from time import perf_counter
+from typing import NamedTuple
 
 from flax import linen as nn
 from flax.training.train_state import TrainState
@@ -90,6 +91,42 @@ def objective(name):
 
 def _ziln_objective(logits, labels):
   return zero_inflated_lognormal_loss(labels, logits)
+
+
+class _NadamState(NamedTuple):
+  count: jax.Array
+  momentum_product: jax.Array
+  first_moment: optax.Updates
+  second_moment: optax.Updates
+
+
+def scale_by_scheduled_nadam(b1=0.9, b2=0.999, eps=1e-7):
+  """Return Nadam updates with the KDD reference's 0.96**step momentum schedule."""
+  def init(params):
+    return _NadamState(jnp.zeros((), dtype=jnp.int32), jnp.ones((), dtype=jnp.float32),
+                       optax.tree.zeros_like(params), optax.tree.zeros_like(params))
+
+  def update(grads, state, params=None):
+    del params
+    count = optax.safe_increment(state.count)
+    decay = 0.96**count
+    momentum = b1 * (1 - 0.5 * decay)
+    next_momentum = b1 * (1 - 0.5 * decay * 0.96)
+    product = state.momentum_product * momentum
+    next_product = product * next_momentum
+    first = optax.tree.update_moment(grads, state.first_moment, b1, 1)
+    second = optax.tree.update_moment(grads, state.second_moment, b2, 2)
+    corrected_second = optax.tree.bias_correction(second, b2, count)
+
+    def rescale(gradient, first_moment, second_moment):
+      nesterov = (next_momentum * first_moment / (1 - next_product)
+                 + (1 - momentum) * gradient / (1 - product))
+      return nesterov / (jnp.sqrt(second_moment) + eps)
+
+    updates = jax.tree.map(rescale, grads, first, corrected_second)
+    return updates, _NadamState(count, product, first, second)
+
+  return optax.GradientTransformation(init, update)
 
 
 def model_inputs(features, categorical_features, device):
